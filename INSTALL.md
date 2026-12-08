@@ -1,3 +1,5 @@
+> Private Codex compatibility branch: stable upstream v0.5.0 with native legacy hooks for Codex 0.174. The root Agent Plugins manifest is intentionally absent because it shadows those hooks. This branch is for Codex only; other hosts retain their existing source. Hooks remain opt-in through the existing always-on flag and host trust review. Return to upstream packaging when stable hosts support its extension.
+
 # How to install
 
 <details>

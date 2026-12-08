@@ -12,8 +12,7 @@ import subprocess
 import tempfile
 import threading
 from pathlib import Path
-from typing import Any
-
+from typing import Any, Self
 
 ROOT = Path(__file__).resolve().parents[1]
 EXEC_TIMEOUT_SECONDS = 45
@@ -27,34 +26,28 @@ def validate_codex_manifest() -> str:
     claude_manifest = json.loads(
         (ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf8")
     )
-    root_manifest = json.loads(
-        (ROOT / "plugin.json").read_text(encoding="utf8")
-    )
     marketplace = json.loads(
         (ROOT / ".agents" / "plugins" / "marketplace.json").read_text(encoding="utf8")
     )
 
     for field in SHARED_MANIFEST_FIELDS:
-        assert codex_manifest.get(field) == claude_manifest.get(field), (
-            f".codex-plugin/plugin.json and .claude-plugin/plugin.json disagree on {field}"
-        )
-        assert root_manifest.get(field) == claude_manifest.get(field), (
-            f"plugin.json and .claude-plugin/plugin.json disagree on {field}"
-        )
+        assert codex_manifest.get(field) == claude_manifest.get(
+            field
+        ), f".codex-plugin/plugin.json and .claude-plugin/plugin.json disagree on {field}"
 
-    assert codex_manifest.get("skills") == "./skills/", (
-        f"Expected skills './skills/' in .codex-plugin/plugin.json, got {codex_manifest.get('skills')!r}"
-    )
+    assert (
+        codex_manifest.get("skills") == "./skills/"
+    ), f"Expected skills './skills/' in .codex-plugin/plugin.json, got {codex_manifest.get('skills')!r}"
 
-    openai_ext = root_manifest.get("extensions", {}).get("com.openai", {})
-    assert openai_ext.get("hooks") == "./hooks/hooks.json", (
-        f"Expected extensions.com.openai.hooks='./hooks/hooks.json' in plugin.json, got {openai_ext.get('hooks')!r}"
-    )
+    assert not (
+        ROOT / "plugin.json"
+    ).exists(), "Root manifest shadows legacy hooks on Codex 0.174"
+    assert codex_manifest.get("hooks") == "./hooks/hooks.json"
 
     plugin_names = {entry.get("name") for entry in marketplace.get("plugins", [])}
-    assert codex_manifest["name"] in plugin_names, (
-        f"{codex_manifest['name']!r} missing from .agents/plugins/marketplace.json"
-    )
+    assert (
+        codex_manifest["name"] in plugin_names
+    ), f"{codex_manifest['name']!r} missing from .agents/plugins/marketplace.json"
 
     return str(codex_manifest["version"])
 
@@ -83,7 +76,9 @@ def stage_plugin_checkout(destination: Path) -> None:
     shutil.copytree(
         ROOT,
         destination,
-        ignore=shutil.ignore_patterns(".git", "node_modules", ".pytest_cache", "__pycache__"),
+        ignore=shutil.ignore_patterns(
+            ".git", "node_modules", ".pytest_cache", "__pycache__"
+        ),
     )
 
 
@@ -122,7 +117,7 @@ class ResponsesStubServer:
                         },
                     }
                 )
-                sse = f"event: response.completed\ndata: {payload}\n\n".encode("utf8")
+                sse = f"event: response.completed\ndata: {payload}\n\n".encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream")
                 self.send_header("Content-Length", str(len(sse)))
@@ -136,7 +131,7 @@ class ResponsesStubServer:
         self.port = int(self._server.server_address[1])
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
 
-    def __enter__(self) -> "ResponsesStubServer":
+    def __enter__(self) -> Self:
         self._thread.start()
         return self
 
@@ -154,7 +149,9 @@ def run_codex_session(
     captured: list[dict[str, Any]],
 ) -> tuple[subprocess.CompletedProcess[str], list[dict[str, Any]]]:
     captured.clear()
-    with tempfile.TemporaryDirectory(prefix="codex-smoke-") as raw_tmp:
+    with tempfile.TemporaryDirectory(
+        prefix="codex-smoke-", ignore_cleanup_errors=True
+    ) as raw_tmp:
         root = Path(raw_tmp).resolve()
         home_dir = root / "home"
         codex_home = home_dir / ".codex"
@@ -171,10 +168,12 @@ def run_codex_session(
             (claude_dir / ".i-have-adhd-always").touch()
 
         stage_plugin_checkout(cache_dir)
-        subprocess.run(["git", "init", "-q", str(work_dir)], check=True)
+        subprocess.run(["git", "init", "-q", work_dir.as_posix()], check=True)
 
         (codex_home / "config.toml").write_text(
-            f"""model = "gpt-5"
+            f"""approval_policy = "never"
+sandbox_mode = "read-only"
+model = "gpt-5"
 model_provider = "local"
 
 [features]
@@ -183,7 +182,7 @@ hooks = true
 [shell_environment_policy]
 inherit = "all"
 
-[projects."{work_dir}"]
+[projects."{work_dir.as_posix()}"]
 trust_level = "trusted"
 
 [plugins."i-have-adhd@i-have-adhd"]
@@ -199,11 +198,31 @@ wire_api = "responses"
         )
 
         env = {
-            key: value
-            for key, value in os.environ.items()
-            if not key.endswith("_API_KEY")
-            and key not in {"ANTHROPIC_AUTH_TOKEN", "OPENAI_ACCESS_TOKEN"}
+            key: os.environ[key]
+            for key in ("PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC")
+            if key in os.environ
         }
+        for key in (
+            "USERPROFILE",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "XDG_CONFIG_HOME",
+            "XDG_CACHE_HOME",
+            "XDG_DATA_HOME",
+            "XDG_STATE_HOME",
+            "TEMP",
+            "TMP",
+            "TMPDIR",
+            "COPILOT_HOME",
+            "GEMINI_CLI_HOME",
+        ):
+            isolated = root / key
+            isolated.mkdir()
+            env[key] = str(isolated)
+        env.update(
+            GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=str(root / "empty-gitconfig")
+        )
+
         env.update(
             {
                 "HOME": str(home_dir),
@@ -220,7 +239,7 @@ wire_api = "responses"
                 "--dangerously-bypass-hook-trust",
                 "--json",
                 "-C",
-                str(work_dir),
+                work_dir.as_posix(),
                 "hi",
             ],
             cwd=work_dir,
@@ -249,14 +268,14 @@ def assert_no_hook_errors(result: subprocess.CompletedProcess[str]) -> None:
     combined = f"{result.stdout}\n{result.stderr}"
     lowered = combined.lower()
     for needle in ("hook failed", "invalid session start"):
-        assert needle not in lowered, (
-            f"Codex reported a hook error ({needle!r}):\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
-        )
+        assert (
+            needle not in lowered
+        ), f"Codex reported a hook error ({needle!r}):\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
 
 
 def main() -> None:
     version = validate_codex_manifest()
-    executable = shutil.which("codex")
+    executable = shutil.which("codex.cmd" if os.name == "nt" else "codex")
     if executable is None:
         raise RuntimeError("codex executable is not available")
 
@@ -273,13 +292,13 @@ def main() -> None:
             f"{off_result.stdout}\n{off_result.stderr}"
         )
         assert_no_hook_errors(off_result)
-        assert len(off_requests) == 1, (
-            f"Expected 1 stub request with always_on=False, got {len(off_requests)}"
-        )
+        assert (
+            len(off_requests) == 1
+        ), f"Expected 1 stub request with always_on=False, got {len(off_requests)}"
         off_dev = extract_developer_texts(off_requests[0])
-        assert not any("ADHD MODE ACTIVE (always-on)" in text for text in off_dev), (
-            "Ruleset was injected without the opt-in flag"
-        )
+        assert not any(
+            "ADHD MODE ACTIVE (always-on)" in text for text in off_dev
+        ), "Ruleset was injected without the opt-in flag"
 
         on_result, on_requests = run_codex_session(
             executable,
@@ -293,22 +312,22 @@ def main() -> None:
             f"{on_result.stdout}\n{on_result.stderr}"
         )
         assert_no_hook_errors(on_result)
-        assert len(on_requests) == 1, (
-            f"Expected 1 stub request with always_on=True, got {len(on_requests)}"
-        )
+        assert (
+            len(on_requests) == 1
+        ), f"Expected 1 stub request with always_on=True, got {len(on_requests)}"
         on_dev = extract_developer_texts(on_requests[0])
         adhd_blocks = [
             text for text in on_dev if "ADHD MODE ACTIVE (always-on)" in text
         ]
-        assert len(adhd_blocks) == 1, (
-            f"Expected exactly 1 always-on ruleset block in developer messages, found {len(adhd_blocks)}"
-        )
-        assert "### 1. Lead with the next action" in adhd_blocks[0], (
-            "Injected ruleset is missing canonical rule content"
-        )
-        assert "disable-model-invocation:" not in adhd_blocks[0], (
-            "YAML frontmatter leaked into injected ruleset"
-        )
+        assert (
+            len(adhd_blocks) == 1
+        ), f"Expected exactly 1 always-on ruleset block in developer messages, found {len(adhd_blocks)}"
+        assert (
+            "### 1. Lead with the next action" in adhd_blocks[0]
+        ), "Injected ruleset is missing canonical rule content"
+        assert (
+            "disable-model-invocation:" not in adhd_blocks[0]
+        ), "YAML frontmatter leaked into injected ruleset"
 
     print("codex plugin smoke test passed")
 
