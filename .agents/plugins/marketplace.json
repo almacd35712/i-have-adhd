@@ -8,8 +8,8 @@
       "name": "i-have-adhd",
       "source": {
         "source": "url",
-        "url": "https://github.com/ayghri/i-have-adhd.git",
-        "ref": "main"
+        "url": "https://github.com/almacd35712/i-have-adhd.git",
+        "ref": "9b719ac9d196d66bd7ff2652d4816fd554663443"
       },
       "policy": {
         "installation": "AVAILABLE",
