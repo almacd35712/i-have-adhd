@@ -58,6 +58,8 @@ Good:
 
 If anything is left open, name ONE thing the reader can do in under two minutes. Even "open the file" counts.
 
+If the project's instructions define their own closing block, put the next action in that block. Do not add a second closing line after it.
+
 Bad: "Hope that helps. Let me know if you want to dig deeper."
 Good: "Next: run `npm test` and paste the first failing line."
 
